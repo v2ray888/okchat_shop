@@ -122,6 +122,7 @@ export default function UsersPage() {
     
     const openModal = (user: User | null = null) => {
         setEditingUser(user);
+        form.reset(); // Clear previous errors
         if (user) {
              form.reset({
                 id: user.id,
@@ -139,20 +140,22 @@ export default function UsersPage() {
     const handleFormSubmit = async (data: UserFormValues) => {
         setIsSaving(true);
         const isEditing = !!editingUser;
-        const url = isEditing ? '/api/admin/users' : '/api/auth/signup'; // Use signup for creation
+        const url = '/api/admin/users';
         const method = isEditing ? 'PUT' : 'POST';
         
         let payload: any = { ...data };
-        if (!isEditing) {
-            // New user, must have password
+        
+        if (isEditing) {
+            // If password is not provided on edit, don't send it
+            if (!data.password) {
+                delete payload.password;
+            }
+        } else {
+            // Password is required for new users
             if (!data.password) {
                 form.setError('password', { message: '创建新用户时密码不能为空' });
                 setIsSaving(false);
                 return;
-            }
-        } else {
-             if (!data.password) {
-                delete payload.password; // Don't send empty password for update
             }
         }
 
@@ -168,22 +171,24 @@ export default function UsersPage() {
             if (!response.ok) {
                  if (result.error?.email) {
                     form.setError('email', { message: result.error.email[0] });
+                 } else {
+                    throw new Error(result.error?.form?.[0] || '操作失败');
                  }
-                throw new Error(result.error?.form?.[0] || '操作失败');
+                 return; // Stop execution on error
             }
 
             toast({ title: '成功', description: `用户已${isEditing ? '更新' : '创建'}。` });
             setIsModalOpen(false);
-            
-            // If the user is editing themselves, or a new user is created,
-            // a page reload is safer to ensure session/role consistency.
-            const isEditingSelf = isEditing && editingUser?.id === session?.userId;
-            if (isEditingSelf || !isEditing) {
-                 window.location.reload();
-            } else {
-                fetchUsers();
-            }
 
+            if (isEditing) {
+                setUsers(prevUsers => prevUsers.map(u => u.id === result.id ? result : u));
+                // If admin edits their own role, a reload is safest
+                if (session?.userId === result.id && session?.role !== result.role) {
+                    window.location.reload();
+                }
+            } else {
+                setUsers(prevUsers => [result, ...prevUsers]);
+            }
 
         } catch (error: any) {
             toast({ variant: 'destructive', title: '错误', description: error.message });
