@@ -72,14 +72,8 @@ export default function WorkbenchPage() {
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   
   const selectedConversation = selectedConversationId ? conversations.get(selectedConversationId) : null;
-  
-  // Use a ref to hold the latest selectedConversationId to avoid stale closures in Pusher callbacks
-  const selectedConversationIdRef = useRef(selectedConversationId);
-  useEffect(() => {
-    selectedConversationIdRef.current = selectedConversationId;
-  }, [selectedConversationId]);
 
-  const fetchConversationHistory = async (convId: string) => {
+  const fetchConversationHistory = useCallback(async (convId: string) => {
     try {
       const response = await fetch(`/api/stream-chat?conversationId=${convId}`);
       if (!response.ok) {
@@ -103,7 +97,7 @@ export default function WorkbenchPage() {
     } catch (error) {
       console.error("Failed to fetch conversation history:", error);
     }
-  };
+  }, []);
 
   const handleSelectConversation = useCallback(async (id: string) => {
     setSelectedConversationId(id);
@@ -122,34 +116,30 @@ export default function WorkbenchPage() {
       await fetchConversationHistory(id);
     }
 
-  }, [conversations]);
+  }, [conversations, fetchConversationHistory]);
 
   useEffect(() => {
     if (isSessionLoading || !session?.userId) return;
 
-    const fetchAllConversations = async () => {
+    const fetchInitialData = async () => {
         try {
             const response = await fetch(`/api/conversations`);
-            if (response.ok) {
-                const convosData: Conversation[] = await response.json();
-                const initialConversations = new Map(convosData.map(c => [c.id, {...c, messages: [], unread: c.unread || 0, ipAddress: c.ipAddress}]));
-                setConversations(initialConversations);
+            if (!response.ok) throw new Error("Failed to fetch initial conversations.");
 
-                convosData.forEach(c => {
-                  fetch(`/api/stream-chat?conversationId=${c.id}`)
-                    .then(res => res.json())
-                    .then(history => {
-                      if (history.messages && history.messages.length > 0) {
-                        const lastMsg = history.messages[history.messages.length - 1];
-                        setLatestMessages(prev => new Map(prev).set(c.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
-                      }
-                    });
-                });
-            } else {
-              console.error("Failed to fetch conversations:", await response.text());
-            }
+            const convosData: Conversation[] = await response.json();
+            const initialConversations = new Map(convosData.map(c => [c.id, {...c, messages: c.messages || [], unread: c.unread || 0, ipAddress: c.ipAddress}]));
+            
+            convosData.forEach(c => {
+                if (c.messages && c.messages.length > 0) {
+                    const lastMsg = c.messages[c.messages.length - 1];
+                    setLatestMessages(prev => new Map(prev).set(c.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
+                }
+            });
+
+            setConversations(initialConversations);
+
         } catch (error) {
-          console.error("Failed to fetch conversations:", error);
+          console.error("Failed to fetch initial data:", error);
         }
     };
     
@@ -165,10 +155,10 @@ export default function WorkbenchPage() {
       }
     };
 
-    fetchAllConversations();
+    fetchInitialData();
     fetchQuickReplies();
   }, [isSessionLoading, session?.userId]);
-
+  
   useEffect(() => {
     if (!session?.userId) return;
 
@@ -181,33 +171,49 @@ export default function WorkbenchPage() {
     const agentChannel = pusher.subscribe(agentChannelName);
     
     agentChannel.bind('new-conversation', (data: Conversation) => {
-      const newConvo = { ...data, messages: data.messages || [], unread: data.unread || 1 };
-      setConversations(prev => {
-        const newMap = new Map(prev);
-        newMap.set(data.id, newConvo);
-        return newMap;
-      });
-      if(newConvo.messages.length > 0) {
-        const lastMsg = newConvo.messages[newConvo.messages.length - 1];
-        setLatestMessages(prev => new Map(prev).set(data.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
-      }
+        const newConvo = { ...data, messages: data.messages || [], unread: data.unread || 1 };
+        
+        setConversations(prev => {
+            const newMap = new Map(prev);
+            newMap.set(data.id, newConvo);
+            // Bring to top
+            const sortedMap = new Map([[data.id, newConvo], ...Array.from(newMap.entries()).filter(([key]) => key !== data.id)]);
+            return sortedMap;
+        });
+
+        if(newConvo.messages.length > 0) {
+            const lastMsg = newConvo.messages[newConvo.messages.length - 1];
+            setLatestMessages(prev => new Map(prev).set(data.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
+        }
     });
 
     agentChannel.bind('new-message', (msg: Message & { conversationName?: string, conversationIp?: string }) => {
         if (msg.sender === 'agent') return; 
 
-        setConversations(prev => {
-            const newConvos = new Map(prev);
+        setConversations(currentConvos => {
+            const newConvos = new Map(currentConvos);
             const convo = newConvos.get(msg.conversationId);
             
             if (convo) {
                 const newMessages = [...convo.messages, msg];
-                const isSelected = msg.conversationId === selectedConversationIdRef.current;
-                const unread = !isSelected ? (convo.unread || 0) + 1 : 0;
-                newConvos.set(msg.conversationId, { ...convo, messages: newMessages, unread, ipAddress: msg.conversationIp || convo.ipAddress, updatedAt: new Date().toISOString() });
+                const unread = msg.conversationId === selectedConversationId ? 0 : (convo.unread || 0) + 1;
+                
+                const updatedConvo = { 
+                  ...convo, 
+                  messages: newMessages, 
+                  unread, 
+                  ipAddress: msg.conversationIp || convo.ipAddress, 
+                  updatedAt: new Date().toISOString() 
+                };
+
+                newConvos.set(msg.conversationId, updatedConvo);
+                
+                // Bring the updated conversation to the top
+                const sortedMap = new Map([[msg.conversationId, updatedConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== msg.conversationId)]);
+                return sortedMap;
+
             } else {
-                // This case is handled by 'new-conversation' but as a fallback:
-                 newConvos.set(msg.conversationId, {
+                 const newConversation: Conversation = {
                   id: msg.conversationId,
                   name: msg.conversationName || "New Conversation",
                   ipAddress: msg.conversationIp,
@@ -215,21 +221,17 @@ export default function WorkbenchPage() {
                   unread: 1,
                   isActive: true,
                   updatedAt: new Date().toISOString(),
-                });
-            }
-
-            // Bring the updated conversation to the top by deleting and re-inserting
-            const updatedConvo = newConvos.get(msg.conversationId);
-            if (updatedConvo) {
-                newConvos.delete(msg.conversationId);
-                const sortedMap = new Map([[msg.conversationId, updatedConvo], ...Array.from(newConvos.entries())]);
+                };
+                const sortedMap = new Map([[msg.conversationId, newConversation], ...Array.from(newConvos.entries())]);
                 return sortedMap;
             }
-            
-            return newConvos;
         });
 
-        setLatestMessages(prev => new Map(prev).set(msg.conversationId, { text: msg.text, timestamp: msg.timestamp, metadata: msg.metadata }));
+        setLatestMessages(prev => {
+            const newLatest = new Map(prev);
+            newLatest.set(msg.conversationId, { text: msg.text, timestamp: msg.timestamp, metadata: msg.metadata });
+            return newLatest;
+        });
     });
     
     agentChannel.bind('conversation-archived', ({ conversationId }: { conversationId: string }) => {
@@ -238,16 +240,15 @@ export default function WorkbenchPage() {
             newConvos.delete(conversationId);
             return newConvos;
         });
-        if (selectedConversationIdRef.current === conversationId) {
+        if (selectedConversationId === conversationId) {
             setSelectedConversationId(null);
         }
     });
 
-
     return () => {
         pusher.disconnect();
     }
-  }, [session?.userId]);
+  }, [session?.userId, selectedConversationId]);
 
 
   useEffect(() => {
@@ -377,9 +378,7 @@ export default function WorkbenchPage() {
     fileInputRef.current?.click();
   };
 
-  const conversationArray = Array.from(conversations.values()).sort((a, b) => {
-    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-  });
+  const conversationArray = Array.from(conversations.values());
 
   return (
     <div className="h-[calc(100vh-60px-3rem)] grid md:grid-cols-[300px_1fr] lg:grid-cols-[350px_1fr]">
