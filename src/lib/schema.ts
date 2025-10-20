@@ -1,4 +1,5 @@
 import { pgTable, text, timestamp, boolean, varchar, uuid, jsonb } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -51,3 +52,15 @@ export const quickReplies = pgTable('quick_replies', {
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+// Defines the relations between tables for Drizzle ORM
+export const conversationRelations = relations(conversations, ({ many }) => ({
+    messages: many(messages),
+}));
+
+export const messageRelations = relations(messages, ({ one }) => ({
+    conversation: one(conversations, {
+        fields: [messages.conversationId],
+        references: [conversations.id],
+    }),
+}));
