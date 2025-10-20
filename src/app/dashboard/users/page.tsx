@@ -174,7 +174,16 @@ export default function UsersPage() {
 
             toast({ title: '成功', description: `用户已${isEditing ? '更新' : '创建'}。` });
             setIsModalOpen(false);
-            fetchUsers();
+            
+            // If the user is editing themselves, or a new user is created,
+            // a page reload is safer to ensure session/role consistency.
+            const isEditingSelf = isEditing && editingUser?.id === session?.userId;
+            if (isEditingSelf || !isEditing) {
+                 window.location.reload();
+            } else {
+                fetchUsers();
+            }
+
 
         } catch (error: any) {
             toast({ variant: 'destructive', title: '错误', description: error.message });
