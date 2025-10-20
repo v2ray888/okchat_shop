@@ -1,3 +1,4 @@
+
 "use client"
 
 import { useState, useEffect, useRef, useCallback } from "react"
@@ -72,6 +73,12 @@ export default function WorkbenchPage() {
   
   const selectedConversation = selectedConversationId ? conversations.get(selectedConversationId) : null;
   
+  // Use a ref to hold the latest selectedConversationId to avoid stale closures in Pusher callbacks
+  const selectedConversationIdRef = useRef(selectedConversationId);
+  useEffect(() => {
+    selectedConversationIdRef.current = selectedConversationId;
+  }, [selectedConversationId]);
+
   const fetchConversationHistory = async (convId: string) => {
     try {
       const response = await fetch(`/api/stream-chat?conversationId=${convId}`);
@@ -175,7 +182,11 @@ export default function WorkbenchPage() {
     
     agentChannel.bind('new-conversation', (data: Conversation) => {
       const newConvo = { ...data, messages: data.messages || [], unread: data.unread || 1 };
-      setConversations(prev => new Map(prev).set(data.id, newConvo));
+      setConversations(prev => {
+        const newMap = new Map(prev);
+        newMap.set(data.id, newConvo);
+        return newMap;
+      });
       if(newConvo.messages.length > 0) {
         const lastMsg = newConvo.messages[newConvo.messages.length - 1];
         setLatestMessages(prev => new Map(prev).set(data.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
@@ -187,14 +198,16 @@ export default function WorkbenchPage() {
 
         setConversations(prev => {
             const newConvos = new Map(prev);
-            let convo = newConvos.get(msg.conversationId);
+            const convo = newConvos.get(msg.conversationId);
+            
             if (convo) {
                 const newMessages = [...convo.messages, msg];
-                const isSelected = msg.conversationId === selectedConversationId;
-                const unread = !isSelected ? (convo.unread || 0) + 1 : convo.unread;
+                const isSelected = msg.conversationId === selectedConversationIdRef.current;
+                const unread = !isSelected ? (convo.unread || 0) + 1 : 0;
                 newConvos.set(msg.conversationId, { ...convo, messages: newMessages, unread, ipAddress: msg.conversationIp || convo.ipAddress, updatedAt: new Date().toISOString() });
             } else {
-                convo = {
+                // This case is handled by 'new-conversation' but as a fallback:
+                 newConvos.set(msg.conversationId, {
                   id: msg.conversationId,
                   name: msg.conversationName || "New Conversation",
                   ipAddress: msg.conversationIp,
@@ -202,18 +215,20 @@ export default function WorkbenchPage() {
                   unread: 1,
                   isActive: true,
                   updatedAt: new Date().toISOString(),
-                };
-                newConvos.set(msg.conversationId, convo);
+                });
             }
-            // Re-sort the conversation list to bring the updated one to the top
-            const sortedConvos = new Map(Array.from(newConvos.values()).sort((a, b) => {
-                 if (a.id === msg.conversationId) return -1;
-                 if (b.id === msg.conversationId) return 1;
-                 return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-             }).map(c => [c.id, c]));
 
-            return sortedConvos;
+            // Bring the updated conversation to the top by deleting and re-inserting
+            const updatedConvo = newConvos.get(msg.conversationId);
+            if (updatedConvo) {
+                newConvos.delete(msg.conversationId);
+                const sortedMap = new Map([[msg.conversationId, updatedConvo], ...Array.from(newConvos.entries())]);
+                return sortedMap;
+            }
+            
+            return newConvos;
         });
+
         setLatestMessages(prev => new Map(prev).set(msg.conversationId, { text: msg.text, timestamp: msg.timestamp, metadata: msg.metadata }));
     });
     
@@ -223,7 +238,7 @@ export default function WorkbenchPage() {
             newConvos.delete(conversationId);
             return newConvos;
         });
-        if (selectedConversationId === conversationId) {
+        if (selectedConversationIdRef.current === conversationId) {
             setSelectedConversationId(null);
         }
     });
@@ -232,7 +247,7 @@ export default function WorkbenchPage() {
     return () => {
         pusher.disconnect();
     }
-  }, [session?.userId, selectedConversationId]);
+  }, [session?.userId]);
 
 
   useEffect(() => {
@@ -280,6 +295,7 @@ export default function WorkbenchPage() {
       });
     } catch (error) {
       console.error("Failed to send message:", error);
+      // Optional: Add error state to the message itself to show it failed
       setConversations(prev => {
         const newConvos = new Map(prev);
         const convo = newConvos.get(selectedConversationId);
@@ -362,8 +378,6 @@ export default function WorkbenchPage() {
   };
 
   const conversationArray = Array.from(conversations.values()).sort((a, b) => {
-    if (a.unread > 0 && b.unread === 0) return -1;
-    if (b.unread > 0 && a.unread === 0) return 1;
     return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
   });
 
@@ -562,3 +576,5 @@ export default function WorkbenchPage() {
     </div>
   )
 }
+
+    
