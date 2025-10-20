@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import { db } from '@/lib/db';
@@ -81,19 +82,6 @@ export async function POST(req: NextRequest) {
     // Ensure all settings exist before attempting to update them
     await seedInitialSettings();
     
-    const existingKeys = (await db.select({ key: systemSettings.key }).from(systemSettings)).map(r => r.key);
-    const keysToUpdate = settingsToUpdate.map(s => s.key);
-    
-    // Check for any keys that might not be in the DB even after seeding (highly unlikely but safe)
-    const missingKeys = keysToUpdate.filter(k => !existingKeys.includes(k));
-    if (missingKeys.length > 0) {
-      // This case should ideally not be hit if seeding is correct.
-      // But as a safeguard, we could attempt to insert them.
-      // For now, we'll just log it.
-       console.warn("Attempting to update keys that do not exist in the database:", missingKeys);
-    }
-
-
     // Use a transaction to update all settings at once
     await db.transaction(async (tx) => {
       for (const setting of settingsToUpdate) {
@@ -101,7 +89,7 @@ export async function POST(req: NextRequest) {
            await tx
             .update(systemSettings)
             .set({ 
-              value: sql`CAST(${JSON.stringify(setting.value)} AS jsonb)`
+              value: setting.value 
             })
             .where(eq(systemSettings.key, setting.key));
         }
