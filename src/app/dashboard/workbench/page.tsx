@@ -160,18 +160,28 @@ export default function WorkbenchPage() {
     
     // This is the single, unified event handler for all conversation updates.
     agentChannel.bind('conversation-update', (updatedConversation: Conversation) => {
+        
         setConversations(prevConvos => {
             const newConvos = new Map(prevConvos);
             
-            // If it's the currently selected convo, mark unread as 0
             const isSelected = selectedConversationIdRef.current === updatedConversation.id;
-            const unreadCount = isSelected ? 0 : (newConvos.get(updatedConversation.id)?.unread || 0) + 1;
+            // Get the old unread count, or default to 0 if it's a new conversation
+            const oldUnreadCount = newConvos.get(updatedConversation.id)?.unread || 0;
+            // If it's not the selected conversation, increment the unread count.
+            const unreadCount = isSelected ? 0 : oldUnreadCount + 1;
             
             const finalConvo = { ...updatedConversation, unread: unreadCount };
             newConvos.set(updatedConversation.id, finalConvo);
 
-            // Move the updated conversation to the top of the list
-            const sortedEntries = Array.from(newConvos.entries()).sort(([, a], [, b]) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+            // Move the updated conversation to the top of the list by re-creating the map
+            // from a sorted array of its entries.
+            const sortedEntries = Array.from(newConvos.entries()).sort(([, a], [, b]) => {
+                // If an updatedAt exists, use it for sorting. Otherwise, put it at the top.
+                const dateA = a.updatedAt ? new Date(a.updatedAt).getTime() : Infinity;
+                const dateB = b.updatedAt ? new Date(b.updatedAt).getTime() : Infinity;
+                return dateB - dateA;
+            });
+
             return new Map(sortedEntries);
         });
 

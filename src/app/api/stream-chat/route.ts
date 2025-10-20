@@ -63,11 +63,9 @@ export async function POST(req: NextRequest) {
     let currentConversationId = conversationId;
     
     const ip = req.ip ?? "127.0.0.1";
-    let isNewConversation = false;
 
     // Create new conversation if it's a customer's first message
     if (role === 'customer' && !currentConversationId) {
-        isNewConversation = true;
         const newConversationResult = await db.insert(conversations).values({ 
             customerName: senderName || `访客`,
             isActive: true,
@@ -121,12 +119,8 @@ export async function POST(req: NextRequest) {
         if (updatedConversation) {
              for (const admin of allAdmins) {
                 const agentChannel = `private-agent-${admin.id}`;
-                const payload = {
-                    ...updatedConversation,
-                    unread: 1 // This is a client-side concern, but we can hint it
-                };
                 // Use a unified event for simplicity on the client
-                await pusher.trigger(agentChannel, 'conversation-update', payload);
+                await pusher.trigger(agentChannel, 'conversation-update', updatedConversation);
              }
         }
     }
