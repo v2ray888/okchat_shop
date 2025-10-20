@@ -4,6 +4,7 @@ import { users } from '@/lib/schema';
 import * as bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { createSession } from '@/lib/session';
+import { sql } from 'drizzle-orm';
 
 const signupSchema = z.object({
   name: z.string().min(2, "姓名至少需要2个字符"),
@@ -32,21 +33,28 @@ export async function POST(req: Request) {
 
     const passwordHash = await bcrypt.hash(password, 10);
     
+    // Check if this is the first user. If so, make them an admin.
+    const userCountResult = await db.select({ count: sql<number>`count(*)` }).from(users);
+    const userCount = Number(userCountResult[0].count);
+    const role = userCount === 0 ? 'admin' : 'user';
+
     const newUser = await db.insert(users).values({
         name,
         email,
         passwordHash,
+        role,
     }).returning({
         id: users.id,
         name: users.name,
-        email: users.email
+        email: users.email,
+        role: users.role,
     });
 
     const user = newUser[0];
 
-    await createSession(user.id, user.email, user.name);
+    await createSession(user.id, user.email, user.name, user.role);
 
-    return NextResponse.json({ id: user.id, name: user.name, email: user.email }, { status: 201 });
+    return NextResponse.json({ id: user.id, name: user.name, email: user.email, role: user.role }, { status: 201 });
 
   } catch (error) {
     console.error('Signup error:', error);

@@ -34,7 +34,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: { form: ['邮箱或密码错误'] } }, { status: 401 });
     }
 
-    await createSession(user.id, user.email, user.name);
+    await createSession(user.id, user.email, user.name, user.role);
 
     return NextResponse.json({ message: '登录成功' }, { status: 200 });
 

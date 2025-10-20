@@ -7,6 +7,7 @@ type Session = {
     userId: string;
     name: string | null;
     email: string;
+    role: 'admin' | 'user';
 }
 
 export function useSession() {

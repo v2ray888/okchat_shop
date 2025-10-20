@@ -6,10 +6,11 @@ import { redirect } from 'next/navigation';
 const secretKey = process.env.SESSION_SECRET || 'your-super-secret-key-change-me';
 const key = new TextEncoder().encode(secretKey);
 
-type SessionPayload = {
+export type SessionPayload = {
   userId: string;
   email: string;
   name: string | null;
+  role: 'admin' | 'user';
   expiresAt: Date;
 };
 
@@ -34,9 +35,9 @@ export async function decrypt(session: string | undefined = '') {
   }
 }
 
-export async function createSession(userId: string, email: string, name: string | null) {
+export async function createSession(userId: string, email: string, name: string | null, role: 'admin' | 'user') {
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 1 day from now
-  const session = await encrypt({ userId, email, name, expiresAt });
+  const session = await encrypt({ userId, email, name, role, expiresAt });
 
   cookies().set('session', session, {
     httpOnly: true,

@@ -1,11 +1,14 @@
-import { pgTable, text, timestamp, boolean, varchar, uuid, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, varchar, uuid, jsonb, pgEnum } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
+
+export const userRoleEnum = pgEnum('user_role', ['admin', 'user']);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: varchar('name', { length: 255 }),
   email: varchar('email', { length: 255 }).unique().notNull(),
   passwordHash: text('password_hash'),
+  role: userRoleEnum('role').default('user').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -38,7 +41,7 @@ export const conversations = pgTable('conversations', {
 
 export const messages = pgTable('messages', {
     id: uuid('id').primaryKey().defaultRandom(),
-    conversationId: uuid('conversation_id').references(() => conversations.id).notNull(),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }).notNull(),
     text: text('text'),
     sender: varchar('sender', { length: 50 }).notNull(), // 'agent' or 'customer'
     timestamp: timestamp('timestamp').defaultNow().notNull(),
@@ -54,6 +57,13 @@ export const quickReplies = pgTable('quick_replies', {
 });
 
 // Defines the relations between tables for Drizzle ORM
+export const userRelations = relations(users, ({ one }) => ({
+    settings: one(settings, {
+        fields: [users.id],
+        references: [settings.userId],
+    }),
+}));
+
 export const conversationRelations = relations(conversations, ({ many }) => ({
     messages: many(messages),
 }));

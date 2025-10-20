@@ -8,6 +8,8 @@ import {
   LogOut,
   MessageSquare,
   Settings,
+  Users,
+  UserCircle
 } from "lucide-react"
 import { useEffect, useState } from "react"
 
@@ -59,9 +61,13 @@ export default function DashboardLayout({
   const navItems = [
     { href: "/dashboard", icon: <Home />, label: "仪表盘" },
     { href: "/dashboard/workbench", icon: <MessageSquare />, label: "工作台" },
+    { href: "/dashboard/users", icon: <Users />, label: "用户管理", adminOnly: true },
     { href: "/dashboard/code", icon: <Code2 />, label: "代码嵌入" },
     { href: "/dashboard/settings", icon: <Settings />, label: "设置" },
   ]
+  
+  const filteredNavItems = navItems.filter(item => !item.adminOnly || user?.role === 'admin');
+
 
   const handleLogout = async () => {
       setIsLoggingOut(true);
@@ -84,7 +90,7 @@ export default function DashboardLayout({
         </SidebarHeader>
         <SidebarContent>
           <SidebarMenu>
-            {navItems.map((item) => (
+            {filteredNavItems.map((item) => (
               <SidebarMenuItem key={item.href}>
                 <SidebarMenuButton asChild isActive={pathname === item.href} tooltip={item.label}>
                   <Link href={item.href}>
@@ -122,8 +128,12 @@ export default function DashboardLayout({
             <DropdownMenuContent side="right" align="start">
                 <DropdownMenuLabel>我的账户</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem>个人资料</DropdownMenuItem>
-                <DropdownMenuItem>账单</DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                    <Link href="/dashboard/profile">
+                        <UserCircle className="mr-2 h-4 w-4" />
+                        <span>个人资料</span>
+                    </Link>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleLogout} disabled={isLoggingOut}>
                     <LogOut className="mr-2 h-4 w-4" />
@@ -150,6 +160,12 @@ export default function DashboardLayout({
             <DropdownMenuContent align="end">
               <DropdownMenuLabel>我的账户</DropdownMenuLabel>
               <DropdownMenuSeparator />
+               <DropdownMenuItem asChild>
+                    <Link href="/dashboard/profile">
+                        <UserCircle className="mr-2 h-4 w-4" />
+                        <span>个人资料</span>
+                    </Link>
+                </DropdownMenuItem>
               <DropdownMenuItem asChild><Link href="/dashboard/settings">设置</Link></DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleLogout} disabled={isLoggingOut}>
