@@ -1,15 +1,7 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import Pusher from 'pusher';
 import { getSession } from '@/lib/session';
-
-const pusher = new Pusher({
-  appId: process.env.PUSHER_APP_ID!,
-  key: process.env.NEXT_PUBLIC_PUSHER_KEY!,
-  secret: process.env.PUSHER_SECRET!,
-  cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
-  useTLS: true
-});
+import { getLivePusherInstance } from '@/lib/pusher';
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
@@ -22,6 +14,8 @@ export async function POST(req: NextRequest) {
   try {
     const data = await req.text();
     const [socketId, channelName] = data.split('&').map(p => p.split('=')[1]);
+    
+    const pusher = await getLivePusherInstance();
 
     // In a production app, you should add logic here to verify 
     // that the user has permission to access the channel.

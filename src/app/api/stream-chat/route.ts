@@ -1,19 +1,9 @@
-
 import { db } from '@/lib/db';
 import { conversations, messages as messagesTable, users } from '@/lib/schema';
 import { eq, asc, and, desc } from 'drizzle-orm';
-import Pusher from 'pusher';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
-
-// Initialize Pusher
-const pusher = new Pusher({
-  appId: process.env.PUSHER_APP_ID!,
-  key: process.env.NEXT_PUBLIC_PUSHER_KEY!,
-  secret: process.env.PUSHER_SECRET!,
-  cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
-  useTLS: true
-});
+import { getLivePusherInstance } from '@/lib/pusher';
 
 // GET a conversation's history
 export async function GET(req: NextRequest) {
@@ -93,35 +83,33 @@ export async function POST(req: NextRequest) {
     };
     
     const insertedMessages = await db.insert(messagesTable).values(messagePayload).returning();
-    const newMessage = insertedMessages[0];
     
     // --- Trigger Pusher events ---
-    
+    const pusher = await getLivePusherInstance();
     const customerChannelName = `private-conversation-${currentConversationId}`;
     
-    if (role === 'agent') {
-        // Agent sent a message, notify the customer
-        await pusher.trigger(customerChannelName, 'new-message', newMessage);
-    } else { // role === 'customer'
-        // Customer sent a message, notify all agents with a full conversation update
-        const allAdmins = await db.query.users.findMany(); // Simplified for multi-agent setup in future
-        
-        // Fetch the complete, updated conversation to send to the agent
-        const updatedConversation = await db.query.conversations.findFirst({
-            where: eq(conversations.id, currentConversationId),
-            with: {
-                messages: {
-                    orderBy: asc(messagesTable.timestamp)
-                }
+    // Fetch the complete, updated conversation to send to the agent/customer
+    const updatedConversation = await db.query.conversations.findFirst({
+        where: eq(conversations.id, currentConversationId),
+        with: {
+            messages: {
+                orderBy: asc(messagesTable.timestamp)
             }
-        });
+        }
+    });
 
-        if (updatedConversation) {
-             for (const admin of allAdmins) {
-                const agentChannel = `private-agent-${admin.id}`;
-                // Use a unified event for simplicity on the client
-                await pusher.trigger(agentChannel, 'conversation-update', updatedConversation);
-             }
+    if (updatedConversation) {
+        // Customer sent a message, notify all agents with a full conversation update
+        const allAdmins = await db.query.users.findMany({ where: eq(users.role, 'admin') });
+        for (const admin of allAdmins) {
+            const agentChannel = `private-agent-${admin.id}`;
+            // Use a unified event for simplicity on the client
+            await pusher.trigger(agentChannel, 'conversation-update', updatedConversation);
+        }
+
+        // Also push the latest message to the customer channel (if they are on another device)
+        if (role === 'agent') {
+            await pusher.trigger(customerChannelName, 'new-message', insertedMessages[0]);
         }
     }
 
@@ -160,6 +148,7 @@ export async function DELETE(req: NextRequest) {
             return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
         }
         
+        const pusher = await getLivePusherInstance();
         const agentChannel = `private-agent-${session.userId}`;
         await pusher.trigger(agentChannel, 'conversation-archived', { conversationId });
 
