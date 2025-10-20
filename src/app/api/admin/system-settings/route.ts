@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import { db } from '@/lib/db';
@@ -89,7 +88,7 @@ export async function POST(req: NextRequest) {
            await tx
             .update(systemSettings)
             .set({ 
-              value: setting.value 
+              value: setting.value
             })
             .where(eq(systemSettings.key, setting.key));
         }
