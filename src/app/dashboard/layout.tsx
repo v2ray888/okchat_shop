@@ -55,10 +55,14 @@ export default function DashboardLayout({
 
 
   useEffect(() => {
-    if (!isSessionLoading && !user) {
+    // Only run this check when the session loading is complete
+    if (!isSessionLoading) {
+      // If there's no user session, redirect to the login page
+      if (!user) {
         router.push('/login');
+      }
     }
-  },[user, isSessionLoading, router])
+  }, [user, isSessionLoading, router]);
 
   const navItems = [
     { href: "/dashboard", icon: <Home />, label: "仪表盘" },
