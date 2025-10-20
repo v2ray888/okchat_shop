@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import { db } from '@/lib/db';
 import { systemSettings } from '@/lib/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 // Define the shape of a single setting for validation
 type SystemSetting = {
@@ -79,12 +79,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Use a transaction to update all settings at once
-    const result = await db.transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       for (const setting of settingsToUpdate) {
         if (setting.key && setting.value !== undefined) {
           await tx
             .update(systemSettings)
-            .set({ value: setting.value })
+            .set({ value: sql`${setting.value}::jsonb` })
             .where(eq(systemSettings.key, setting.key));
         }
       }
