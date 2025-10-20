@@ -22,7 +22,6 @@ async function seedInitialSettings() {
 
   for (const setting of initialSettings) {
     try {
-      // Insert only if the key does not exist
       await db.insert(systemSettings)
         .values(setting)
         .onConflictDoNothing();
@@ -77,23 +76,20 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(settingsToUpdate)) {
       return NextResponse.json({ error: 'Invalid data format' }, { status: 400 });
     }
-
-    // Ensure all settings exist before attempting to update them
-    await seedInitialSettings();
     
-    // Use a transaction to update all settings at once
-    await db.transaction(async (tx) => {
-      for (const setting of settingsToUpdate) {
-        if (setting.key && setting.value !== undefined) {
-           await tx
-            .update(systemSettings)
-            .set({ 
-              value: setting.value
-            })
-            .where(eq(systemSettings.key, setting.key));
-        }
+    // Ensure settings exist before update
+    await seedInitialSettings();
+
+    for (const setting of settingsToUpdate) {
+      if (setting.key && setting.value !== undefined) {
+         await db
+          .update(systemSettings)
+          .set({ 
+            value: setting.value
+          })
+          .where(eq(systemSettings.key, setting.key));
       }
-    });
+    }
 
     return NextResponse.json({ success: true });
 
