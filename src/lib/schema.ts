@@ -56,11 +56,28 @@ export const quickReplies = pgTable('quick_replies', {
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+export const systemSettings = pgTable('system_settings', {
+  key: varchar('key', { length: 255 }).primaryKey(),
+  value: jsonb('value'),
+  description: text('description'),
+  type: varchar('type', { length: 50 }).default('string').notNull(), // 'string', 'boolean', 'number'
+  group: varchar('group', { length: 100 }).default('General').notNull(),
+});
+
+
 // Defines the relations between tables for Drizzle ORM
-export const userRelations = relations(users, ({ one }) => ({
+export const userRelations = relations(users, ({ one, many }) => ({
     settings: one(settings, {
         fields: [users.id],
         references: [settings.userId],
+    }),
+    quickReplies: many(quickReplies),
+}));
+
+export const settingsRelations = relations(settings, ({ one }) => ({
+    user: one(users, {
+        fields: [settings.userId],
+        references: [users.id],
     }),
 }));
 
@@ -72,5 +89,12 @@ export const messageRelations = relations(messages, ({ one }) => ({
     conversation: one(conversations, {
         fields: [messages.conversationId],
         references: [conversations.id],
+    }),
+}));
+
+export const quickReplyRelations = relations(quickReplies, ({ one }) => ({
+    user: one(users, {
+        fields: [quickReplies.userId],
+        references: [users.id],
     }),
 }));

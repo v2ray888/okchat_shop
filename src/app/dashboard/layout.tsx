@@ -9,6 +9,7 @@ import {
   LogOut,
   MessageSquare,
   Settings,
+  ShieldCheck,
   Users,
   UserCircle
 } from "lucide-react"
@@ -63,6 +64,7 @@ export default function DashboardLayout({
     { href: "/dashboard", icon: <Home />, label: "仪表盘" },
     { href: "/dashboard/workbench", icon: <MessageSquare />, label: "工作台" },
     { href: "/dashboard/users", icon: <Users />, label: "用户管理", adminOnly: true },
+    { href: "/dashboard/system-management", icon: <ShieldCheck />, label: "系统管理", adminOnly: true },
     { href: "/dashboard/code", icon: <Code2 />, label: "代码嵌入" },
     { href: "/dashboard/settings", icon: <Settings />, label: "设置" },
   ]
