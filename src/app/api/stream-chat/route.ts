@@ -60,25 +60,26 @@ export async function POST(req: NextRequest) {
 
     let currentConversationId = conversationId;
     let isNewConversation = false;
+    let conversationData: any;
     
-    // Use a placeholder IP for reliability in all environments.
     const ip = "127.0.0.1";
 
 
     if (role === 'customer' && !currentConversationId) {
         isNewConversation = true;
-
         const newConversationResult = await db.insert(conversations).values({ 
             customerName: senderName || `访客`,
             isActive: true,
             updatedAt: new Date(),
             ipAddress: ip,
         }).returning();
-
-        const newConversation = newConversationResult[0];
-        currentConversationId = newConversation.id;
+        conversationData = newConversationResult[0];
+        currentConversationId = conversationData.id;
+    } else if (currentConversationId) {
+        conversationData = await db.query.conversations.findFirst({
+            where: eq(conversations.id, currentConversationId),
+        });
     }
-
 
     if (!currentConversationId) {
         return NextResponse.json({ error: 'Conversation ID is missing.' }, { status: 400 });
@@ -88,6 +89,10 @@ export async function POST(req: NextRequest) {
     await db.update(conversations)
       .set({ updatedAt: new Date(), isActive: true })
       .where(eq(conversations.id, currentConversationId));
+    
+    conversationData.updatedAt = new Date();
+    conversationData.isActive = true;
+
 
     const messagePayload: any = {
         conversationId: currentConversationId,
@@ -102,51 +107,41 @@ export async function POST(req: NextRequest) {
     }
     
     const insertedMessages = await db.insert(messagesTable).values(messagePayload).returning();
-
     const newMessage = insertedMessages[0];
     
     const customerChannelName = `private-conversation-${currentConversationId}`;
     
-    // For a new conversation, we trigger a specific event for agents
-    if (isNewConversation) {
-        const admin = await db.query.users.findFirst();
+    const admin = await db.query.users.findFirst();
+    if (!admin?.id) {
+         console.error("No admin user found to send notifications to.");
+         // Still return success for the client, but log the issue.
+         return NextResponse.json({ success: true, newConversationId: currentConversationId }, { status: 200 });
+    }
+    const agentChannel = `private-agent-${admin.id}`;
 
-        if (admin && admin.id) {
-            const agentChannel = `private-agent-${admin.id}`;
-             const conversationPayload = {
-              id: currentConversationId,
-              name: senderName || `访客`,
-              ipAddress: ip, // Explicitly include IP here
-              messages: [newMessage],
-              createdAt: newMessage.timestamp.toISOString(),
-              isActive: true,
-              updatedAt: new Date().toISOString(),
-              unread: 1, 
-            };
-            try {
-                await pusher.trigger(agentChannel, 'new-conversation', conversationPayload);
-            } catch (e) {
-                console.error("Pusher trigger failed for new-conversation:", e);
-            }
+    if (isNewConversation) {
+        const payload = {
+            ...conversationData,
+            messages: [newMessage],
+            unread: 1,
+        };
+        try {
+            await pusher.trigger(agentChannel, 'new-conversation', payload);
+        } catch (e) {
+            console.error("Pusher trigger failed for new-conversation:", e);
         }
     }
 
     try {
-        // For customer messages, always notify the agent channel with updated info
         if (role === 'customer') {
-            const currentConversation = await db.query.conversations.findFirst({ where: eq(conversations.id, currentConversationId) });
-            const admin = await db.query.users.findFirst(); 
-            if (admin?.id) {
-                const agentChannel = `private-agent-${admin.id}`;
-                // Ensure IP is included in the new-message event payload
-                await pusher.trigger(agentChannel, 'new-message', { ...newMessage, conversationName: currentConversation?.customerName, conversationIp: currentConversation?.ipAddress });
-            }
-        }
-        // Always notify the customer's own channel
-        if (role === 'agent') {
+            const payload = { 
+                conversation: conversationData,
+                message: newMessage 
+            };
+            await pusher.trigger(agentChannel, 'new-message', payload);
+        } else { // role === 'agent'
            await pusher.trigger(customerChannelName, 'new-message', newMessage);
         }
-
     } catch (e) {
         console.error("Pusher trigger failed for new-message:", e);
     }
@@ -186,7 +181,6 @@ export async function DELETE(req: NextRequest) {
             return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
         }
         
-        // Notify the agent channel to remove it from the UI in real-time
         const agentChannel = `private-agent-${session.userId}`;
         await pusher.trigger(agentChannel, 'conversation-archived', { conversationId });
 

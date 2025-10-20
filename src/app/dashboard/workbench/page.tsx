@@ -27,6 +27,7 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import EmojiPicker, { EmojiClickData } from 'emoji-picker-react';
+import { useToast } from "@/hooks/use-toast"
 
 type Message = {
   id: string;
@@ -59,6 +60,7 @@ type QuickReply = {
 };
 
 export default function WorkbenchPage() {
+  const { toast } = useToast();
   const [conversations, setConversations] = useState<Map<string, Conversation>>(new Map());
   const [latestMessages, setLatestMessages] = useState<Map<string, LatestMessage>>(new Map());
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
@@ -72,23 +74,25 @@ export default function WorkbenchPage() {
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   
   const selectedConversation = selectedConversationId ? conversations.get(selectedConversationId) : null;
+  const selectedConversationIdRef = useRef(selectedConversationId);
+  useEffect(() => {
+    selectedConversationIdRef.current = selectedConversationId;
+  }, [selectedConversationId]);
 
   const fetchConversationHistory = useCallback(async (convId: string) => {
     try {
       const response = await fetch(`/api/stream-chat?conversationId=${convId}`);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch history: ${response.statusText}`);
-      }
-      const data: { messages: Message[], ipAddress?: string } = await response.json();
+      if (!response.ok) throw new Error(`Failed to fetch history: ${response.statusText}`);
+      
+      const data: Conversation = await response.json();
       if (data && data.messages) {
         setConversations(prev => {
-          const newConvos = new Map(prev);
-          const convo = newConvos.get(convId);
-          if (convo) {
-            newConvos.set(convId, { ...convo, messages: data.messages, ipAddress: data.ipAddress || convo.ipAddress });
-          }
-          return newConvos;
+            const newConvos = new Map(prev);
+            const existingConvo = newConvos.get(convId) || { messages: [], unread: 0 };
+            newConvos.set(convId, { ...existingConvo, ...data });
+            return newConvos;
         });
+
         if(data.messages.length > 0) {
             const lastMsg = data.messages[data.messages.length - 1];
             setLatestMessages(prev => new Map(prev).set(convId, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
@@ -96,8 +100,13 @@ export default function WorkbenchPage() {
       }
     } catch (error) {
       console.error("Failed to fetch conversation history:", error);
+      toast({
+        variant: "destructive",
+        title: "加载历史记录失败",
+        description: "无法加载该对话的聊天记录。",
+      });
     }
-  }, []);
+  }, [toast]);
 
   const handleSelectConversation = useCallback(async (id: string) => {
     setSelectedConversationId(id);
@@ -112,10 +121,9 @@ export default function WorkbenchPage() {
     });
 
     const currentConvo = conversations.get(id);
-    if (currentConvo && currentConvo.messages.length === 0) {
+    if (currentConvo && currentConvo.messages.length <= 1) { // <=1 to account for preview message
       await fetchConversationHistory(id);
     }
-
   }, [conversations, fetchConversationHistory]);
 
   useEffect(() => {
@@ -135,9 +143,7 @@ export default function WorkbenchPage() {
                     setLatestMessages(prev => new Map(prev).set(c.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
                 }
             });
-
             setConversations(initialConversations);
-
         } catch (error) {
           console.error("Failed to fetch initial data:", error);
         }
@@ -171,65 +177,43 @@ export default function WorkbenchPage() {
     const agentChannel = pusher.subscribe(agentChannelName);
     
     agentChannel.bind('new-conversation', (data: Conversation) => {
-        const newConvo = { ...data, messages: data.messages || [], unread: data.unread || 1 };
-        
         setConversations(prev => {
             const newMap = new Map(prev);
+            const newConvo = { ...data, messages: data.messages || [], unread: data.unread || 1 };
             newMap.set(data.id, newConvo);
-            // Bring to top
             const sortedMap = new Map([[data.id, newConvo], ...Array.from(newMap.entries()).filter(([key]) => key !== data.id)]);
             return sortedMap;
         });
 
-        if(newConvo.messages.length > 0) {
-            const lastMsg = newConvo.messages[newConvo.messages.length - 1];
+        if(data.messages.length > 0) {
+            const lastMsg = data.messages[data.messages.length - 1];
             setLatestMessages(prev => new Map(prev).set(data.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
         }
     });
 
-    agentChannel.bind('new-message', (msg: Message & { conversationName?: string, conversationIp?: string }) => {
-        if (msg.sender === 'agent') return; 
+    agentChannel.bind('new-message', (payload: { conversation: Conversation, message: Message }) => {
+        const { conversation, message } = payload;
+        if (message.sender === 'agent') return;
 
-        setConversations(currentConvos => {
-            const newConvos = new Map(currentConvos);
-            const convo = newConvos.get(msg.conversationId);
+        setConversations(prev => {
+            const newConvos = new Map(prev);
+            const existingConvo = newConvos.get(conversation.id);
             
-            if (convo) {
-                const newMessages = [...convo.messages, msg];
-                const unread = msg.conversationId === selectedConversationId ? 0 : (convo.unread || 0) + 1;
-                
-                const updatedConvo = { 
-                  ...convo, 
-                  messages: newMessages, 
-                  unread, 
-                  ipAddress: msg.conversationIp || convo.ipAddress, 
-                  updatedAt: new Date().toISOString() 
-                };
+            const updatedConvo: Conversation = {
+                ...conversation,
+                messages: existingConvo ? [...existingConvo.messages, message] : [message],
+                unread: conversation.id === selectedConversationIdRef.current ? 0 : (existingConvo?.unread || 0) + 1,
+            };
 
-                newConvos.set(msg.conversationId, updatedConvo);
-                
-                // Bring the updated conversation to the top
-                const sortedMap = new Map([[msg.conversationId, updatedConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== msg.conversationId)]);
-                return sortedMap;
-
-            } else {
-                 const newConversation: Conversation = {
-                  id: msg.conversationId,
-                  name: msg.conversationName || "New Conversation",
-                  ipAddress: msg.conversationIp,
-                  messages: [msg],
-                  unread: 1,
-                  isActive: true,
-                  updatedAt: new Date().toISOString(),
-                };
-                const sortedMap = new Map([[msg.conversationId, newConversation], ...Array.from(newConvos.entries())]);
-                return sortedMap;
-            }
+            newConvos.set(conversation.id, updatedConvo);
+            
+            const sortedMap = new Map([[conversation.id, updatedConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== conversation.id)]);
+            return sortedMap;
         });
 
         setLatestMessages(prev => {
             const newLatest = new Map(prev);
-            newLatest.set(msg.conversationId, { text: msg.text, timestamp: msg.timestamp, metadata: msg.metadata });
+            newLatest.set(conversation.id, { text: message.text, timestamp: message.timestamp, metadata: message.metadata });
             return newLatest;
         });
     });
@@ -240,7 +224,7 @@ export default function WorkbenchPage() {
             newConvos.delete(conversationId);
             return newConvos;
         });
-        if (selectedConversationId === conversationId) {
+        if (selectedConversationIdRef.current === conversationId) {
             setSelectedConversationId(null);
         }
     });
@@ -248,7 +232,7 @@ export default function WorkbenchPage() {
     return () => {
         pusher.disconnect();
     }
-  }, [session?.userId, selectedConversationId]);
+  }, [session?.userId]);
 
 
   useEffect(() => {
@@ -296,7 +280,6 @@ export default function WorkbenchPage() {
       });
     } catch (error) {
       console.error("Failed to send message:", error);
-      // Optional: Add error state to the message itself to show it failed
       setConversations(prev => {
         const newConvos = new Map(prev);
         const convo = newConvos.get(selectedConversationId);
@@ -310,10 +293,7 @@ export default function WorkbenchPage() {
   
   const handleArchiveConversation = async () => {
     if (!selectedConversationId) return;
-
     const originalConversations = new Map(conversations);
-    
-    // Optimistic UI update
     const newConvos = new Map(conversations);
     newConvos.delete(selectedConversationId);
     setConversations(newConvos);
@@ -326,7 +306,6 @@ export default function WorkbenchPage() {
         });
     } catch (error) {
         console.error("Failed to archive conversation:", error);
-        // Revert on failure
         setConversations(originalConversations);
         setSelectedConversationId(selectedConversationId);
     }
@@ -339,7 +318,6 @@ export default function WorkbenchPage() {
   const onFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file || !selectedConversationId) return;
-
     setIsUploading(true);
     
     try {
@@ -348,10 +326,8 @@ export default function WorkbenchPage() {
         body: file,
       });
 
-      if (!response.ok) {
-        throw new Error('Image upload failed');
-      }
-
+      if (!response.ok) throw new Error('Image upload failed');
+      
       const { url: imageUrl } = await response.json();
       await sendMessageToServer(null, imageUrl);
 
@@ -359,9 +335,7 @@ export default function WorkbenchPage() {
       console.error("Failed to upload and send image:", error);
     } finally {
       setIsUploading(false);
-      if(fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      if(fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
@@ -575,5 +549,3 @@ export default function WorkbenchPage() {
     </div>
   )
 }
-
-    
