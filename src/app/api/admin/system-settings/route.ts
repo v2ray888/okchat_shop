@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/session';
 import { db } from '@/lib/db';
 import { systemSettings } from '@/lib/schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, inArray } from 'drizzle-orm';
 
 // Define the shape of a single setting for validation
 type SystemSetting = {
@@ -78,13 +78,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid data format' }, { status: 400 });
     }
 
+    // Ensure all settings exist before attempting to update them
+    await seedInitialSettings();
+    
+    const existingKeys = (await db.select({ key: systemSettings.key }).from(systemSettings)).map(r => r.key);
+    const keysToUpdate = settingsToUpdate.map(s => s.key);
+    
+    // Check for any keys that might not be in the DB even after seeding (highly unlikely but safe)
+    const missingKeys = keysToUpdate.filter(k => !existingKeys.includes(k));
+    if (missingKeys.length > 0) {
+      // This case should ideally not be hit if seeding is correct.
+      // But as a safeguard, we could attempt to insert them.
+      // For now, we'll just log it.
+       console.warn("Attempting to update keys that do not exist in the database:", missingKeys);
+    }
+
+
     // Use a transaction to update all settings at once
     await db.transaction(async (tx) => {
       for (const setting of settingsToUpdate) {
         if (setting.key && setting.value !== undefined) {
-          await tx
+           await tx
             .update(systemSettings)
-            .set({ value: sql`${setting.value}::jsonb` })
+            .set({ 
+              value: sql`CAST(${JSON.stringify(setting.value)} AS jsonb)`
+            })
             .where(eq(systemSettings.key, setting.key));
         }
       }
