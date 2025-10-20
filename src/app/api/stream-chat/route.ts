@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
     let isNewConversation = false;
     let conversationData: any;
     
-    const ip = "127.0.0.1";
+    const ip = req.ip ?? "127.0.0.1";
 
 
     if (role === 'customer' && !currentConversationId) {
@@ -76,13 +76,14 @@ export async function POST(req: NextRequest) {
         conversationData = newConversationResult[0];
         currentConversationId = conversationData.id;
     } else if (currentConversationId) {
+        // Fetch latest conversation data for the payload
         conversationData = await db.query.conversations.findFirst({
             where: eq(conversations.id, currentConversationId),
         });
     }
 
-    if (!currentConversationId) {
-        return NextResponse.json({ error: 'Conversation ID is missing.' }, { status: 400 });
+    if (!currentConversationId || !conversationData) {
+        return NextResponse.json({ error: 'Conversation could not be found or created.' }, { status: 400 });
     }
 
     // Update the conversation's updatedAt timestamp
@@ -90,6 +91,7 @@ export async function POST(req: NextRequest) {
       .set({ updatedAt: new Date(), isActive: true })
       .where(eq(conversations.id, currentConversationId));
     
+    // Update the local object for the payload
     conversationData.updatedAt = new Date();
     conversationData.isActive = true;
 
@@ -109,8 +111,11 @@ export async function POST(req: NextRequest) {
     const insertedMessages = await db.insert(messagesTable).values(messagePayload).returning();
     const newMessage = insertedMessages[0];
     
+    // This channel is for the specific customer's chat widget
     const customerChannelName = `private-conversation-${currentConversationId}`;
     
+    // This is a general channel for all agents/admins
+    // In a multi-agent app, you'd have a more complex logic to route this.
     const admin = await db.query.users.findFirst();
     if (!admin?.id) {
          console.error("No admin user found to send notifications to.");
@@ -120,6 +125,7 @@ export async function POST(req: NextRequest) {
     const agentChannel = `private-agent-${admin.id}`;
 
     if (isNewConversation) {
+        // A new conversation has started, notify the agent channel
         const payload = {
             ...conversationData,
             messages: [newMessage],
@@ -134,12 +140,14 @@ export async function POST(req: NextRequest) {
 
     try {
         if (role === 'customer') {
+            // Customer sent a message, notify agents
             const payload = { 
                 conversation: conversationData,
                 message: newMessage 
             };
             await pusher.trigger(agentChannel, 'new-message', payload);
         } else { // role === 'agent'
+           // Agent sent a message, notify the customer
            await pusher.trigger(customerChannelName, 'new-message', newMessage);
         }
     } catch (e) {
@@ -190,3 +198,5 @@ export async function DELETE(req: NextRequest) {
         return NextResponse.json({ error: 'Failed to archive conversation', details: error.message }, { status: 500 });
     }
 }
+
+    

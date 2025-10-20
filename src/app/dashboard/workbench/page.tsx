@@ -73,7 +73,6 @@ export default function WorkbenchPage() {
   const [isUploading, setIsUploading] = useState(false);
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   
-  const selectedConversation = selectedConversationId ? conversations.get(selectedConversationId) : null;
   const selectedConversationIdRef = useRef(selectedConversationId);
   useEffect(() => {
     selectedConversationIdRef.current = selectedConversationId;
@@ -121,7 +120,7 @@ export default function WorkbenchPage() {
     });
 
     const currentConvo = conversations.get(id);
-    if (currentConvo && currentConvo.messages.length <= 1) { // <=1 to account for preview message
+    if (!currentConvo || currentConvo.messages.length <= 1) { // <=1 to account for preview message
       await fetchConversationHistory(id);
     }
   }, [conversations, fetchConversationHistory]);
@@ -163,10 +162,6 @@ export default function WorkbenchPage() {
 
     fetchInitialData();
     fetchQuickReplies();
-  }, [isSessionLoading, session?.userId]);
-  
-  useEffect(() => {
-    if (!session?.userId) return;
 
     const pusher = new Pusher(process.env.NEXT_PUBLIC_PUSHER_KEY!, {
         cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
@@ -189,26 +184,39 @@ export default function WorkbenchPage() {
             const lastMsg = data.messages[data.messages.length - 1];
             setLatestMessages(prev => new Map(prev).set(data.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
         }
+        // Fetch full history for the new conversation
+        fetchConversationHistory(data.id);
     });
 
     agentChannel.bind('new-message', (payload: { conversation: Conversation, message: Message }) => {
         const { conversation, message } = payload;
         if (message.sender === 'agent') return;
 
-        setConversations(prev => {
-            const newConvos = new Map(prev);
+        setConversations(prevConvos => {
+            const newConvos = new Map(prevConvos);
             const existingConvo = newConvos.get(conversation.id);
             
-            const updatedConvo: Conversation = {
-                ...conversation,
-                messages: existingConvo ? [...existingConvo.messages, message] : [message],
-                unread: conversation.id === selectedConversationIdRef.current ? 0 : (existingConvo?.unread || 0) + 1,
-            };
-
-            newConvos.set(conversation.id, updatedConvo);
-            
-            const sortedMap = new Map([[conversation.id, updatedConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== conversation.id)]);
-            return sortedMap;
+            if (existingConvo) {
+                const updatedConvo: Conversation = {
+                    ...existingConvo,
+                    ...conversation, // Update with latest conversation data like name, etc.
+                    messages: [...existingConvo.messages, message],
+                    unread: conversation.id === selectedConversationIdRef.current ? 0 : (existingConvo.unread || 0) + 1,
+                    updatedAt: message.timestamp,
+                };
+                 newConvos.set(conversation.id, updatedConvo);
+                 // Move the updated conversation to the top
+                 const sortedMap = new Map([[conversation.id, updatedConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== conversation.id)]);
+                 return sortedMap;
+            }
+            // This case should ideally not happen if a `new-conversation` event is always fired first.
+            // But as a fallback, we create it.
+            else {
+                const newConvo = { ...conversation, messages: [message], unread: 1};
+                newConvos.set(conversation.id, newConvo);
+                const sortedMap = new Map([[conversation.id, newConvo], ...Array.from(newConvos.entries()).filter(([key]) => key !== conversation.id)]);
+                return sortedMap;
+            }
         });
 
         setLatestMessages(prev => {
@@ -232,12 +240,12 @@ export default function WorkbenchPage() {
     return () => {
         pusher.disconnect();
     }
-  }, [session?.userId]);
+  }, [isSessionLoading, session?.userId, fetchConversationHistory]);
 
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [selectedConversation?.messages]);
+  }, [conversations.get(selectedConversationId || '')?.messages]);
 
 
   const sendMessageToServer = async (text: string | null, imageUrl?: string) => {
@@ -280,6 +288,7 @@ export default function WorkbenchPage() {
       });
     } catch (error) {
       console.error("Failed to send message:", error);
+      // Rollback optimistic update
       setConversations(prev => {
         const newConvos = new Map(prev);
         const convo = newConvos.get(selectedConversationId);
@@ -294,20 +303,34 @@ export default function WorkbenchPage() {
   const handleArchiveConversation = async () => {
     if (!selectedConversationId) return;
     const originalConversations = new Map(conversations);
-    const newConvos = new Map(conversations);
-    newConvos.delete(selectedConversationId);
-    setConversations(newConvos);
+    const convoToDelete = conversations.get(selectedConversationId);
+    
+    // Optimistic UI update
+    setConversations(prev => {
+      const newConvos = new Map(prev);
+      newConvos.delete(selectedConversationId);
+      return newConvos;
+    });
     setSelectedConversationId(null);
     
     try {
-        await fetch(`/api/stream-chat?id=${selectedConversationId}`, { 
+        const response = await fetch(`/api/stream-chat?id=${selectedConversationId}`, { 
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' }
         });
+         if (!response.ok) {
+            throw new Error('Server-side archive failed');
+        }
     } catch (error) {
         console.error("Failed to archive conversation:", error);
+        // Rollback on error
         setConversations(originalConversations);
         setSelectedConversationId(selectedConversationId);
+        toast({
+          variant: "destructive",
+          title: "归档失败",
+          description: "无法归档该对话，请重试。",
+        });
     }
   };
 
@@ -333,6 +356,10 @@ export default function WorkbenchPage() {
 
     } catch (error) {
       console.error("Failed to upload and send image:", error);
+      toast({
+        variant: "destructive",
+        title: "图片发送失败",
+      });
     } finally {
       setIsUploading(false);
       if(fileInputRef.current) fileInputRef.current.value = "";
@@ -353,6 +380,7 @@ export default function WorkbenchPage() {
   };
 
   const conversationArray = Array.from(conversations.values());
+  const selectedConversation = selectedConversationId ? conversations.get(selectedConversationId) : null;
 
   return (
     <div className="h-[calc(100vh-60px-3rem)] grid md:grid-cols-[300px_1fr] lg:grid-cols-[350px_1fr]">
@@ -549,3 +577,5 @@ export default function WorkbenchPage() {
     </div>
   )
 }
+
+    
