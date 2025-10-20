@@ -13,17 +13,17 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Subquery to get the last message for each conversation
+    // Subquery to correctly get only the last message for each conversation
     const lastMessageSubquery = db
-        .select({
-            conversationId: messagesTable.conversationId,
-            text: messagesTable.text,
-            timestamp: sql<string>`MAX(${messagesTable.timestamp})`.as('last_timestamp'),
-            metadata: messagesTable.metadata,
-        })
-        .from(messagesTable)
-        .groupBy(messagesTable.conversationId, messagesTable.text, messagesTable.timestamp, messagesTable.metadata)
-        .as('last_msg');
+      .selectDistinctOn([messagesTable.conversationId], {
+        conversationId: messagesTable.conversationId,
+        text: messagesTable.text,
+        timestamp: messagesTable.timestamp,
+        metadata: messagesTable.metadata,
+      })
+      .from(messagesTable)
+      .orderBy(messagesTable.conversationId, desc(messagesTable.timestamp))
+      .as('last_msg');
 
     const allConversations = await db
       .select({
@@ -32,33 +32,33 @@ export async function GET(req: NextRequest) {
         ipAddress: conversationsTable.ipAddress,
         isActive: conversationsTable.isActive,
         updatedAt: conversationsTable.updatedAt,
-        lastMessage: {
-            text: lastMessageSubquery.text,
-            timestamp: lastMessageSubquery.timestamp,
-            metadata: lastMessageSubquery.metadata
-        }
+        lastMessageText: lastMessageSubquery.text,
+        lastMessageTimestamp: lastMessageSubquery.timestamp,
+        lastMessageMetadata: lastMessageSubquery.metadata
       })
       .from(conversationsTable)
       .leftJoin(lastMessageSubquery, eq(conversationsTable.id, lastMessageSubquery.conversationId))
-      .where(eq(conversationsTable.isActive, true))
+      // We are fetching all conversations for the dashboard overview, not just active ones.
+      // The frontend can filter if needed. But for a general overview, showing recent inactive ones might be useful.
+      // Filtering on `isActive` is better done in the workbench.
       .orderBy(desc(conversationsTable.updatedAt));
 
     const result = allConversations.map(c => ({
         id: c.id,
         name: c.customerName,
         ipAddress: c.ipAddress,
-        messages: c.lastMessage && c.lastMessage.timestamp ? [
+        messages: c.lastMessageTimestamp ? [ // create a dummy message for preview
             {
                 id: '', // Not needed for preview
-                text: c.lastMessage.text,
+                text: c.lastMessageText,
                 sender: '', // Not needed for preview
-                timestamp: c.lastMessage.timestamp,
+                timestamp: c.lastMessageTimestamp,
                 conversationId: c.id,
-                metadata: c.lastMessage.metadata,
+                metadata: c.lastMessageMetadata,
             }
         ] : [], 
         isActive: c.isActive,
-        unread: 0, 
+        unread: 0, // Unread count logic is handled on the workbench via Pusher
         updatedAt: c.updatedAt,
     }));
 
@@ -68,5 +68,3 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to fetch conversations', details: error.message }, { status: 500 });
   }
 }
-
-    
