@@ -1,3 +1,4 @@
+
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { users } from '@/lib/schema';
@@ -34,8 +35,8 @@ export async function POST(req: Request) {
     const passwordHash = await bcrypt.hash(password, 10);
     
     // Check if this is the first user. If so, make them an admin.
-    const userCountResult = await db.select({ count: sql<number>`count(*)` }).from(users);
-    const userCount = Number(userCountResult[0].count);
+    const userCountResult = await db.select({ count: sql<number>`count(*)::int` }).from(users);
+    const userCount = userCountResult[0].count;
     const role = userCount === 0 ? 'admin' : 'user';
 
     const newUser = await db.insert(users).values({
