@@ -63,9 +63,11 @@ export async function POST(req: NextRequest) {
     let currentConversationId = conversationId;
     
     const ip = req.ip ?? "127.0.0.1";
+    let isNewConversation = false;
 
     // Create new conversation if it's a customer's first message
     if (role === 'customer' && !currentConversationId) {
+        isNewConversation = true;
         const newConversationResult = await db.insert(conversations).values({ 
             customerName: senderName || `访客`,
             isActive: true,
@@ -104,27 +106,28 @@ export async function POST(req: NextRequest) {
         await pusher.trigger(customerChannelName, 'new-message', newMessage);
     } else { // role === 'customer'
         // Customer sent a message, notify all agents with a full conversation update
-        const admin = await db.query.users.findFirst(); // Simplified for single-agent setup
-        if (admin?.id) {
-            const agentChannel = `private-agent-${admin.id}`;
-            
-            // Fetch the complete, updated conversation to send to the agent
-            const updatedConversation = await db.query.conversations.findFirst({
-                where: eq(conversations.id, currentConversationId),
-                with: {
-                    messages: {
-                        orderBy: asc(messagesTable.timestamp)
-                    }
+        const allAdmins = await db.query.users.findMany(); // Simplified for multi-agent setup in future
+        
+        // Fetch the complete, updated conversation to send to the agent
+        const updatedConversation = await db.query.conversations.findFirst({
+            where: eq(conversations.id, currentConversationId),
+            with: {
+                messages: {
+                    orderBy: asc(messagesTable.timestamp)
                 }
-            });
+            }
+        });
 
-            if (updatedConversation) {
+        if (updatedConversation) {
+             for (const admin of allAdmins) {
+                const agentChannel = `private-agent-${admin.id}`;
                 const payload = {
                     ...updatedConversation,
                     unread: 1 // This is a client-side concern, but we can hint it
                 };
+                // Use a unified event for simplicity on the client
                 await pusher.trigger(agentChannel, 'conversation-update', payload);
-            }
+             }
         }
     }
 
