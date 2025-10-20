@@ -1,4 +1,5 @@
 
+
 "use client"
 
 import { useState, useEffect, useRef, useCallback } from "react"
@@ -160,25 +161,30 @@ export default function WorkbenchPage() {
     
     // This is the single, unified event handler for all conversation updates.
     agentChannel.bind('conversation-update', (updatedConversation: Conversation) => {
-        
         setConversations(prevConvos => {
             const newConvos = new Map(prevConvos);
             
             const isSelected = selectedConversationIdRef.current === updatedConversation.id;
             // Get the old unread count, or default to 0 if it's a new conversation
             const oldUnreadCount = newConvos.get(updatedConversation.id)?.unread || 0;
-            // If it's not the selected conversation, increment the unread count.
-            const unreadCount = isSelected ? 0 : oldUnreadCount + 1;
             
+            // Increment unread count only if the message is from a customer
+            const lastMessage = updatedConversation.messages[updatedConversation.messages.length - 1];
+            let unreadCount = oldUnreadCount;
+            if (!isSelected && lastMessage && (lastMessage.sender === 'customer' || lastMessage.sender === 'user')) {
+                unreadCount++;
+            } else if (isSelected) {
+                unreadCount = 0;
+            }
+
             const finalConvo = { ...updatedConversation, unread: unreadCount };
             newConvos.set(updatedConversation.id, finalConvo);
 
             // Move the updated conversation to the top of the list by re-creating the map
             // from a sorted array of its entries.
             const sortedEntries = Array.from(newConvos.entries()).sort(([, a], [, b]) => {
-                // If an updatedAt exists, use it for sorting. Otherwise, put it at the top.
-                const dateA = a.updatedAt ? new Date(a.updatedAt).getTime() : Infinity;
-                const dateB = b.updatedAt ? new Date(b.updatedAt).getTime() : Infinity;
+                const dateA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+                const dateB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
                 return dateB - dateA;
             });
 
@@ -190,6 +196,7 @@ export default function WorkbenchPage() {
             setLatestMessages(prev => new Map(prev).set(updatedConversation.id, { text: lastMsg.text, timestamp: lastMsg.timestamp, metadata: lastMsg.metadata }));
         }
     });
+
     
     agentChannel.bind('conversation-archived', ({ conversationId }: { conversationId: string }) => {
         setConversations(prev => {
@@ -358,7 +365,7 @@ export default function WorkbenchPage() {
               >
                  <Avatar className="h-10 w-10 relative">
                    <AvatarImage src={`https://picsum.photos/seed/${convo.id}/40/40`} alt={convo.name} />
-                  <AvatarFallback>{convo.name.charAt(0)}</AvatarFallback>
+                  <AvatarFallback>{convo.name?.charAt(0) || '访'}</AvatarFallback>
                   {convo.isActive && <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-card" />}
                 </Avatar>
                 <div className="flex-1 overflow-hidden">
@@ -408,7 +415,7 @@ export default function WorkbenchPage() {
                   {msg.sender === 'customer' && (
                     <Avatar className="h-8 w-8">
                        <AvatarImage src={`https://picsum.photos/seed/${selectedConversation.id}/40/40`} alt={selectedConversation.name} />
-                      <AvatarFallback>{selectedConversation.name.charAt(0)}</AvatarFallback>
+                      <AvatarFallback>{selectedConversation.name?.charAt(0) || '访'}</AvatarFallback>
                     </Avatar>
                   )}
                   <div className={cn(
@@ -517,3 +524,5 @@ export default function WorkbenchPage() {
     </div>
   )
 }
+
+    
