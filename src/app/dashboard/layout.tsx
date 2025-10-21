@@ -1,4 +1,5 @@
 
+
 "use client"
 
 import Link from "next/link"
@@ -55,14 +56,11 @@ export default function DashboardLayout({
 
 
   useEffect(() => {
-    // Only run this check when the session loading is complete
-    if (!isSessionLoading) {
-      // If there's no user session, redirect to the login page
-      if (!user) {
-        router.push('/login');
-      }
+    // Only check for session and redirect when loading is complete.
+    if (!isSessionLoading && !user) {
+      router.push('/login');
     }
-  }, [user, isSessionLoading, router]);
+  }, [isSessionLoading, user, router]);
 
   const navItems = [
     { href: "/dashboard", icon: <Home />, label: "仪表盘" },
